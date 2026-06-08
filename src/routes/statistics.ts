@@ -19,6 +19,7 @@ router.get("/yearly", (req: Request, res: Response) => {
 
   let monthlySql = `
     SELECT mb.year_month, f.county_id, c.name AS county_name,
+      SUM(mb.opening_quantity) AS opening_stock,
       SUM(mb.closing_quantity) AS closing_stock,
       SUM(mb.restock_quantity) AS restock_total,
       SUM(mb.cull_quantity) AS cull_total
@@ -34,6 +35,25 @@ router.get("/yearly", (req: Request, res: Response) => {
   }
   monthlySql += " GROUP BY mb.year_month, f.county_id ORDER BY mb.year_month";
   const monthly = db.prepare(monthlySql).all(...params) as any[];
+
+  const byCountyMonth: Record<
+    string,
+    Record<
+      string,
+      { opening: number; closing: number; restock: number; cull: number }
+    >
+  > = {};
+  for (const m of monthly) {
+    const cid = String(m.county_id);
+    const ym = m.year_month;
+    if (!byCountyMonth[cid]) byCountyMonth[cid] = {};
+    byCountyMonth[cid][ym] = {
+      opening: m.opening_stock || 0,
+      closing: m.closing_stock || 0,
+      restock: m.restock_total || 0,
+      cull: m.cull_total || 0,
+    };
+  }
 
   const currentStockSql = `
     SELECT f.county_id, c.name AS county_name,
@@ -52,23 +72,6 @@ router.get("/yearly", (req: Request, res: Response) => {
   > = {};
   for (const s of currentStocks) stockMap[String(s.county_id)] = s;
 
-  const byCountyYear: Record<
-    string,
-    Record<number, { closing: number; restock: number; cull: number }>
-  > = {};
-  for (const m of monthly) {
-    const y = Number(m.year_month.slice(0, 4));
-    const cid = String(m.county_id);
-    if (!byCountyYear[cid]) byCountyYear[cid] = {};
-    if (!byCountyYear[cid][y])
-      byCountyYear[cid][y] = { closing: 0, restock: 0, cull: 0 };
-    if (m.year_month.endsWith("-12")) {
-      byCountyYear[cid][y].closing = m.closing_stock;
-    }
-    byCountyYear[cid][y].restock += m.restock_total;
-    byCountyYear[cid][y].cull += m.cull_total;
-  }
-
   const countyIds = Object.keys(stockMap);
   const result: any[] = [];
   for (const cid of countyIds) {
@@ -76,9 +79,39 @@ router.get("/yearly", (req: Request, res: Response) => {
     const yearData: any[] = [];
     let prevEnding: number | null = null;
     for (const y of yearList) {
-      const d = byCountyYear[cid]?.[y];
-      let ending = d?.closing || 0;
-      if (y === currentYear) ending = s.current_stock;
+      const janKey = `${y}-01`;
+      const decKey = `${y}-12`;
+      const cm = byCountyMonth[cid] || {};
+
+      let yearRestock = 0;
+      let yearCull = 0;
+      for (let mm = 1; mm <= 12; mm++) {
+        const mk = `${y}-${String(mm).padStart(2, "0")}`;
+        if (cm[mk]) {
+          yearRestock += cm[mk].restock || 0;
+          yearCull += cm[mk].cull || 0;
+        }
+      }
+
+      let opening = 0;
+      if (cm[janKey]) {
+        opening = cm[janKey].opening || 0;
+      } else {
+        const lastYear = y - 1;
+        const lastDec = `${lastYear}-12`;
+        if (cm[lastDec]) opening = cm[lastDec].closing || 0;
+      }
+      opening = Math.max(0, opening);
+
+      let ending = opening + yearRestock - yearCull;
+      if (cm[decKey] && y !== currentYear) {
+        ending = Math.max(ending, cm[decKey].closing || 0);
+      }
+      if (y === currentYear) {
+        ending = s.current_stock;
+      }
+      ending = Math.max(0, ending);
+
       const diff = prevEnding !== null ? ending - prevEnding : 0;
       const diffPct =
         prevEnding && prevEnding > 0
@@ -86,9 +119,11 @@ router.get("/yearly", (req: Request, res: Response) => {
           : 0;
       yearData.push({
         year: y,
+        opening_stock: opening,
         ending_stock: ending,
-        total_restock: d?.restock || 0,
-        total_cull: d?.cull || 0,
+        total_restock: yearRestock,
+        total_cull: yearCull,
+        net_change: yearRestock - yearCull,
         yoy_change: diff,
         yoy_change_pct: diffPct,
         is_estimated: y === currentYear,
@@ -112,14 +147,22 @@ router.get("/yearly", (req: Request, res: Response) => {
     const countyTotals = result.map(
       (r) =>
         r.year_detail[idx] || {
+          opening_stock: 0,
           ending_stock: 0,
           total_restock: 0,
           total_cull: 0,
         },
     );
-    const ending = countyTotals.reduce((a, b) => a + b.ending_stock, 0);
-    const restock = countyTotals.reduce((a, b) => a + b.total_restock, 0);
-    const cull = countyTotals.reduce((a, b) => a + b.total_cull, 0);
+    const opening = countyTotals.reduce(
+      (a, b) => a + (b.opening_stock || 0),
+      0,
+    );
+    const ending = countyTotals.reduce((a, b) => a + (b.ending_stock || 0), 0);
+    const restock = countyTotals.reduce(
+      (a, b) => a + (b.total_restock || 0),
+      0,
+    );
+    const cull = countyTotals.reduce((a, b) => a + (b.total_cull || 0), 0);
     const prev =
       idx > 0
         ? result.reduce(
@@ -131,9 +174,11 @@ router.get("/yearly", (req: Request, res: Response) => {
     const diffPct = prev > 0 ? Math.round((diff * 10000) / prev) / 100 : 0;
     return {
       year: y,
+      total_opening_stock: opening,
       total_ending_stock: ending,
       total_restock: restock,
       total_cull: cull,
+      total_net_change: restock - cull,
       yoy_change: diff,
       yoy_change_pct: diffPct,
     };
@@ -216,14 +261,21 @@ router.get("/batch-overview", (req: Request, res: Response) => {
 
   const enriched = batches.map((b) => {
     const layingAgeDays = b.laying_age_days || 120;
-    const status = calcBatchStatus(b.arrival_date, layingAgeDays, b.actual_laying_date);
+    const status = calcBatchStatus(
+      b.arrival_date,
+      layingAgeDays,
+      b.actual_laying_date,
+    );
     return { ...b, computed_status: status };
   });
 
-  const byStatus: Record<string, { count: number; quantity: number; remaining: number }> = {
-    '育雏期': { count: 0, quantity: 0, remaining: 0 },
-    '育成期': { count: 0, quantity: 0, remaining: 0 },
-    '已开产': { count: 0, quantity: 0, remaining: 0 },
+  const byStatus: Record<
+    string,
+    { count: number; quantity: number; remaining: number }
+  > = {
+    育雏期: { count: 0, quantity: 0, remaining: 0 },
+    育成期: { count: 0, quantity: 0, remaining: 0 },
+    已开产: { count: 0, quantity: 0, remaining: 0 },
   };
 
   for (const b of enriched) {
@@ -235,7 +287,16 @@ router.get("/batch-overview", (req: Request, res: Response) => {
     }
   }
 
-  const byBreed: Record<string, { breed_id: number; breed_name: string; count: number; quantity: number; by_status: Record<string, number> }> = {};
+  const byBreed: Record<
+    string,
+    {
+      breed_id: number;
+      breed_name: string;
+      count: number;
+      quantity: number;
+      by_status: Record<string, number>;
+    }
+  > = {};
   for (const b of enriched) {
     const bid = String(b.breed_id);
     if (!byBreed[bid]) {
@@ -244,23 +305,27 @@ router.get("/batch-overview", (req: Request, res: Response) => {
         breed_name: b.breed_name,
         count: 0,
         quantity: 0,
-        by_status: { '育雏期': 0, '育成期': 0, '已开产': 0 },
+        by_status: { 育雏期: 0, 育成期: 0, 已开产: 0 },
       };
     }
     byBreed[bid].count++;
     byBreed[bid].quantity += b.remaining_quantity || b.quantity || 0;
     if (byBreed[bid].by_status[b.computed_status] !== undefined) {
-      byBreed[bid].by_status[b.computed_status] += b.remaining_quantity || b.quantity || 0;
+      byBreed[bid].by_status[b.computed_status] +=
+        b.remaining_quantity || b.quantity || 0;
     }
   }
 
   const monthList = getNextYearMonths(6);
-  const byMonthLaying: Record<string, { month: string; quantity: number; by_breed: Record<string, number> }> = {};
+  const byMonthLaying: Record<
+    string,
+    { month: string; quantity: number; by_breed: Record<string, number> }
+  > = {};
   for (const m of monthList) {
     byMonthLaying[m] = { month: m, quantity: 0, by_breed: {} };
   }
   for (const b of enriched) {
-    if (b.computed_status === '已开产') continue;
+    if (b.computed_status === "已开产") continue;
     const layingDate = b.actual_laying_date || b.laying_date;
     if (!layingDate) continue;
     const m = getYearMonth(layingDate);
@@ -268,23 +333,29 @@ router.get("/batch-overview", (req: Request, res: Response) => {
     const qty = b.remaining_quantity || b.quantity || 0;
     byMonthLaying[m].quantity += qty;
     const bid = String(b.breed_id);
-    byMonthLaying[m].by_breed[bid] = (byMonthLaying[m].by_breed[bid] || 0) + qty;
+    byMonthLaying[m].by_breed[bid] =
+      (byMonthLaying[m].by_breed[bid] || 0) + qty;
   }
 
   res.json(
     success({
       as_of_date: getTodayStr(),
       total_active_batches: enriched.length,
-      total_active_quantity: enriched.reduce((s, b) => s + (b.remaining_quantity || b.quantity || 0), 0),
+      total_active_quantity: enriched.reduce(
+        (s, b) => s + (b.remaining_quantity || b.quantity || 0),
+        0,
+      ),
       by_status: byStatus,
       by_breed: Object.values(byBreed),
       upcoming_laying_6m: monthList.map((m) => ({
         month: byMonthLaying[m].month,
         expected_laying_quantity: byMonthLaying[m].quantity,
-        by_breed: Object.entries(byMonthLaying[m].by_breed).map(([bid, qty]) => ({
-          breed_id: Number(bid),
-          quantity: qty,
-        })),
+        by_breed: Object.entries(byMonthLaying[m].by_breed).map(
+          ([bid, qty]) => ({
+            breed_id: Number(bid),
+            quantity: qty,
+          }),
+        ),
       })),
     }),
   );

@@ -37,7 +37,7 @@ function rollupOneMonth(month: string): {
           "SELECT closing_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
         )
         .get(farmId, breedId, prevMonth) as any;
-      const opening = prevMb?.closing_quantity || 0;
+      const opening = Math.max(0, prevMb?.closing_quantity || 0);
 
       const restockSum = db
         .prepare(
@@ -66,7 +66,7 @@ function rollupOneMonth(month: string): {
         )
         .get(farmId, breedId, monthStart, monthEnd) as any;
 
-      const closing = opening + restockSum.s - cullSum.s;
+      const closing = Math.max(0, opening + restockSum.s - cullSum.s);
 
       const existing = db
         .prepare(

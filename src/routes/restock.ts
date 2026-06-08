@@ -17,9 +17,14 @@ const router = Router();
 function enrichBatch(row: any) {
   if (!row) return row;
   const layingAgeDays = row.laying_age_days || 120;
-  const status = row.status === '已结束'
-    ? '已结束'
-    : calcBatchStatus(row.arrival_date, layingAgeDays, row.actual_laying_date);
+  const status =
+    row.status === "已结束"
+      ? "已结束"
+      : calcBatchStatus(
+          row.arrival_date,
+          layingAgeDays,
+          row.actual_laying_date,
+        );
   const ageDays = calcBatchAgeDays(row.arrival_date);
   const daysToLaying = calcDaysToLaying(row.arrival_date, layingAgeDays);
   const progressPct = getProgressPct(ageDays, layingAgeDays);
@@ -33,7 +38,8 @@ function enrichBatch(row: any) {
 }
 
 router.get("/", (req: Request, res: Response) => {
-  const { farm_id, county_id, start_date, end_date, status, breed_id } = req.query;
+  const { farm_id, county_id, start_date, end_date, status, breed_id } =
+    req.query;
   let sql = `
     SELECT r.*, f.name AS farm_name, c.name AS county_name,
       b.name AS breed_name, b.laying_age_days, h.name AS house_name
@@ -101,18 +107,29 @@ router.get("/summary", (req: Request, res: Response) => {
   const summary = {
     total_batches: enriched.length,
     total_chicks: enriched.reduce((s, r) => s + (r.quantity || 0), 0),
-    total_remaining: enriched.reduce((s, r) => s + (r.remaining_quantity || 0), 0),
+    total_remaining: enriched.reduce(
+      (s, r) => s + (r.remaining_quantity || 0),
+      0,
+    ),
     by_status: {
-      '育雏期': enriched.filter((r) => r.current_status === '育雏期').length,
-      '育成期': enriched.filter((r) => r.current_status === '育成期').length,
-      '已开产': enriched.filter((r) => r.current_status === '已开产').length,
-      '已结束': enriched.filter((r) => r.current_status === '已结束').length,
+      育雏期: enriched.filter((r) => r.current_status === "育雏期").length,
+      育成期: enriched.filter((r) => r.current_status === "育成期").length,
+      已开产: enriched.filter((r) => r.current_status === "已开产").length,
+      已结束: enriched.filter((r) => r.current_status === "已结束").length,
     },
     by_status_qty: {
-      '育雏期': enriched.filter((r) => r.current_status === '育雏期').reduce((s, r) => s + (r.remaining_quantity || 0), 0),
-      '育成期': enriched.filter((r) => r.current_status === '育成期').reduce((s, r) => s + (r.remaining_quantity || 0), 0),
-      '已开产': enriched.filter((r) => r.current_status === '已开产').reduce((s, r) => s + (r.remaining_quantity || 0), 0),
-      '已结束': enriched.filter((r) => r.current_status === '已结束').reduce((s, r) => s + (r.remaining_quantity || 0), 0),
+      育雏期: enriched
+        .filter((r) => r.current_status === "育雏期")
+        .reduce((s, r) => s + (r.remaining_quantity || 0), 0),
+      育成期: enriched
+        .filter((r) => r.current_status === "育成期")
+        .reduce((s, r) => s + (r.remaining_quantity || 0), 0),
+      已开产: enriched
+        .filter((r) => r.current_status === "已开产")
+        .reduce((s, r) => s + (r.remaining_quantity || 0), 0),
+      已结束: enriched
+        .filter((r) => r.current_status === "已结束")
+        .reduce((s, r) => s + (r.remaining_quantity || 0), 0),
     },
   };
   res.json(success(summary));
@@ -192,7 +209,7 @@ router.post("/", (req: Request, res: Response) => {
     db.prepare(
       `INSERT INTO batch_transitions (batch_id, from_status, to_status, transition_date, remark)
        VALUES (?, NULL, ?, ?, ?)`,
-    ).run(batchId, initialStatus, arrival_date, '批次进场');
+    ).run(batchId, initialStatus, arrival_date, "批次进场");
 
     const existing = db
       .prepare(
@@ -221,7 +238,10 @@ router.post("/", (req: Request, res: Response) => {
       .get(farm_id, breed_id, ym) as any;
     if (mb) {
       const newRestock = mb.restock_quantity + quantity;
-      const newClosing = mb.opening_quantity + newRestock - mb.cull_quantity;
+      const newClosing = Math.max(
+        0,
+        mb.opening_quantity + newRestock - mb.cull_quantity,
+      );
       db.prepare(
         "UPDATE monthly_balance SET restock_quantity = ?, closing_quantity = ? WHERE id = ?",
       ).run(newRestock, newClosing, mb.id);
@@ -241,11 +261,13 @@ router.post("/", (req: Request, res: Response) => {
 router.post("/:id/mark-laying", (req: Request, res: Response) => {
   const { actual_laying_date, remark } = req.body;
   const batchId = req.params.id;
-  const batch = db.prepare("SELECT * FROM restock_batches WHERE id = ?").get(batchId) as any;
+  const batch = db
+    .prepare("SELECT * FROM restock_batches WHERE id = ?")
+    .get(batchId) as any;
   if (!batch) {
     return res.json(fail("批次不存在"));
   }
-  if (batch.status === '已结束') {
+  if (batch.status === "已结束") {
     return res.json(fail("批次已结束，不能标记开产"));
   }
   const layingDate = actual_laying_date || getTodayStr();
@@ -258,7 +280,7 @@ router.post("/:id/mark-laying", (req: Request, res: Response) => {
     db.prepare(
       `INSERT INTO batch_transitions (batch_id, from_status, to_status, transition_date, remark)
        VALUES (?, ?, ?, ?, ?)`,
-    ).run(batchId, batch.status, '已开产', layingDate, remark || '开产登记');
+    ).run(batchId, batch.status, "已开产", layingDate, remark || "开产登记");
   });
 
   try {
@@ -272,11 +294,13 @@ router.post("/:id/mark-laying", (req: Request, res: Response) => {
 router.post("/:id/close", (req: Request, res: Response) => {
   const { close_date, remark } = req.body;
   const batchId = req.params.id;
-  const batch = db.prepare("SELECT * FROM restock_batches WHERE id = ?").get(batchId) as any;
+  const batch = db
+    .prepare("SELECT * FROM restock_batches WHERE id = ?")
+    .get(batchId) as any;
   if (!batch) {
     return res.json(fail("批次不存在"));
   }
-  if (batch.status === '已结束') {
+  if (batch.status === "已结束") {
     return res.json(fail("批次已结束"));
   }
   const closeDate = close_date || getTodayStr();
@@ -289,7 +313,7 @@ router.post("/:id/close", (req: Request, res: Response) => {
     db.prepare(
       `INSERT INTO batch_transitions (batch_id, from_status, to_status, transition_date, remark)
        VALUES (?, ?, ?, ?, ?)`,
-    ).run(batchId, batch.status, '已结束', closeDate, remark || '批次结束');
+    ).run(batchId, batch.status, "已结束", closeDate, remark || "批次结束");
   });
 
   try {
@@ -301,24 +325,33 @@ router.post("/:id/close", (req: Request, res: Response) => {
 });
 
 router.post("/refresh-status", (req: Request, res: Response) => {
-  const rows = db.prepare(
-    `SELECT r.id, r.arrival_date, r.status, r.actual_laying_date, b.laying_age_days
+  const rows = db
+    .prepare(
+      `SELECT r.id, r.arrival_date, r.status, r.actual_laying_date, b.laying_age_days
      FROM restock_batches r
      LEFT JOIN breeds b ON r.breed_id = b.id
      WHERE r.status IN ('育雏期', '育成期')`,
-  ).all() as any[];
+    )
+    .all() as any[];
 
   let updated = 0;
   const tx = db.transaction(() => {
     for (const row of rows) {
       const layingAgeDays = row.laying_age_days || 120;
-      const newStatus = calcBatchStatus(row.arrival_date, layingAgeDays, row.actual_laying_date);
+      const newStatus = calcBatchStatus(
+        row.arrival_date,
+        layingAgeDays,
+        row.actual_laying_date,
+      );
       if (newStatus !== row.status) {
-        db.prepare("UPDATE restock_batches SET status = ? WHERE id = ?").run(newStatus, row.id);
+        db.prepare("UPDATE restock_batches SET status = ? WHERE id = ?").run(
+          newStatus,
+          row.id,
+        );
         db.prepare(
           `INSERT INTO batch_transitions (batch_id, from_status, to_status, transition_date, remark)
            VALUES (?, ?, ?, ?, ?)`,
-        ).run(row.id, row.status, newStatus, getTodayStr(), '系统自动更新');
+        ).run(row.id, row.status, newStatus, getTodayStr(), "系统自动更新");
         updated++;
       }
     }
@@ -329,12 +362,56 @@ router.post("/refresh-status", (req: Request, res: Response) => {
 
 router.delete("/:id", (req: Request, res: Response) => {
   const tx = db.transaction(() => {
-    db.prepare("DELETE FROM batch_transitions WHERE batch_id = ?").run(req.params.id);
+    const batch = db
+      .prepare("SELECT * FROM restock_batches WHERE id = ?")
+      .get(req.params.id) as any;
+    if (!batch) {
+      throw new Error("批次不存在");
+    }
+
+    const existing = db
+      .prepare(
+        "SELECT id, quantity FROM inventory WHERE farm_id = ? AND breed_id = ?" +
+          (batch.house_id ? " AND house_id = ?" : " AND house_id IS NULL") +
+          " ORDER BY quantity DESC LIMIT 1",
+      )
+      .get(
+        batch.farm_id,
+        batch.breed_id,
+        ...(batch.house_id ? [batch.house_id] : []),
+      ) as any;
+
+    if (existing) {
+      db.prepare(
+        "UPDATE inventory SET quantity = MAX(0, quantity - ?) WHERE id = ?",
+      ).run(batch.quantity, existing.id);
+    }
+
+    const ym = getYearMonth(batch.arrival_date);
+    const mb = db
+      .prepare(
+        "SELECT id, opening_quantity, restock_quantity, cull_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
+      )
+      .get(batch.farm_id, batch.breed_id, ym) as any;
+    if (mb) {
+      const newRestock = Math.max(0, mb.restock_quantity - batch.quantity);
+      const newClosing = Math.max(
+        0,
+        mb.opening_quantity + newRestock - mb.cull_quantity,
+      );
+      db.prepare(
+        "UPDATE monthly_balance SET restock_quantity = ?, closing_quantity = ? WHERE id = ?",
+      ).run(newRestock, newClosing, mb.id);
+    }
+
+    db.prepare("DELETE FROM batch_transitions WHERE batch_id = ?").run(
+      req.params.id,
+    );
     db.prepare("DELETE FROM restock_batches WHERE id = ?").run(req.params.id);
   });
   try {
     tx();
-    res.json(success(null, "删除成功"));
+    res.json(success(null, "删除成功，已回滚存栏"));
   } catch (e: any) {
     res.json(fail(e.message || "删除失败"));
   }

@@ -72,6 +72,7 @@ router.post("/", (req: Request, res: Response) => {
 
 router.put("/:id", (req: Request, res: Response) => {
   const { farm_id, house_id, breed_id, quantity, age_days } = req.body;
+  const safeQty = Math.max(0, Number(quantity) || 0);
   db.prepare(
     `
     UPDATE inventory SET farm_id=?, house_id=?, breed_id=?, quantity=?, age_days=?
@@ -81,7 +82,7 @@ router.put("/:id", (req: Request, res: Response) => {
     farm_id,
     house_id || null,
     breed_id,
-    quantity,
+    safeQty,
     age_days || 0,
     req.params.id,
   );

@@ -132,7 +132,9 @@ router.get("/capacity-curve", (req: Request, res: Response) => {
     GROUP BY f.county_id, i.breed_id
   `;
   const stockParams = county_id ? [county_id] : [];
-  const currentStocks = db.prepare(currentStockSql).all(...stockParams) as any[];
+  const currentStocks = db
+    .prepare(currentStockSql)
+    .all(...stockParams) as any[];
 
   const breedTotalCurrent: Record<string, number> = {};
   for (const s of currentStocks) {
@@ -325,8 +327,7 @@ router.get("/supply-gap", (req: Request, res: Response) => {
     const cid = String(l.county_id);
     if (!layingByCountyMonth[cid]) layingByCountyMonth[cid] = {};
     const qty = l.remaining_quantity || l.quantity;
-    layingByCountyMonth[cid][m] =
-      (layingByCountyMonth[cid][m] || 0) + qty;
+    layingByCountyMonth[cid][m] = (layingByCountyMonth[cid][m] || 0) + qty;
   }
 
   const threshold = Number(threshold_ratio) || 0.3;
