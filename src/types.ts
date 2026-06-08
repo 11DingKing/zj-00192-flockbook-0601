@@ -1,4 +1,4 @@
-export type FarmType = '散户' | '规模场' | '龙头场';
+export type FarmType = "散户" | "规模场" | "龙头场";
 
 export interface County {
   id: number;
@@ -45,14 +45,19 @@ export interface Inventory {
   recorded_at: string;
 }
 
+export type BatchStatus = "育雏期" | "育成期" | "已开产" | "已结束";
+
 export interface RestockBatch {
   id: number;
   farm_id: number;
   breed_id: number;
   quantity: number;
+  remaining_quantity: number;
   house_id?: number;
   arrival_date: string;
   laying_date?: string;
+  actual_laying_date?: string;
+  status: BatchStatus;
   unit_price?: number;
   supplier?: string;
   remark?: string;

@@ -82,3 +82,43 @@ export function success<T>(data?: T, message: string = "success") {
 export function fail(message: string, code: number = 1) {
   return { code, message };
 }
+
+export function getTodayStr(): string {
+  return formatDate(new Date());
+}
+
+export function calcBatchStatus(
+  arrivalDate: string,
+  layingAgeDays: number,
+  actualLayingDate?: string,
+): "育雏期" | "育成期" | "已开产" {
+  const today = getTodayStr();
+  if (actualLayingDate && today >= actualLayingDate) {
+    return "已开产";
+  }
+  const ageDays = diffDays(today, arrivalDate);
+  if (ageDays < 42) {
+    return "育雏期";
+  }
+  if (ageDays >= layingAgeDays) {
+    return "已开产";
+  }
+  return "育成期";
+}
+
+export function calcBatchAgeDays(arrivalDate: string): number {
+  return Math.max(0, diffDays(getTodayStr(), arrivalDate));
+}
+
+export function calcDaysToLaying(
+  arrivalDate: string,
+  layingAgeDays: number,
+): number {
+  const ageDays = calcBatchAgeDays(arrivalDate);
+  return Math.max(0, layingAgeDays - ageDays);
+}
+
+export function getProgressPct(current: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.min(100, Math.round((current * 10000) / total) / 100);
+}

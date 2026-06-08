@@ -1,11 +1,35 @@
-import Database from 'better-sqlite3';
-import path from 'path';
+import Database from "better-sqlite3";
+import path from "path";
 
-const dbPath = path.join(process.cwd(), 'flockbook.db');
+const dbPath = path.join(process.cwd(), "flockbook.db");
 export const db = new Database(dbPath);
 
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+db.pragma("journal_mode = WAL");
+db.pragma("foreign_keys = ON");
+
+export function migrateDatabase() {
+  const columns = db
+    .prepare("PRAGMA table_info(restock_batches)")
+    .all() as any[];
+  const colNames = columns.map((c) => c.name);
+
+  if (!colNames.includes("remaining_quantity")) {
+    db.exec(
+      "ALTER TABLE restock_batches ADD COLUMN remaining_quantity INTEGER NOT NULL DEFAULT 0",
+    );
+    db.exec(
+      "UPDATE restock_batches SET remaining_quantity = quantity WHERE remaining_quantity = 0",
+    );
+  }
+  if (!colNames.includes("actual_laying_date")) {
+    db.exec("ALTER TABLE restock_batches ADD COLUMN actual_laying_date TEXT");
+  }
+  if (!colNames.includes("status")) {
+    db.exec(
+      `ALTER TABLE restock_batches ADD COLUMN status TEXT NOT NULL DEFAULT '育雏期'`,
+    );
+  }
+}
 
 export function initDatabase() {
   db.exec(`
@@ -65,9 +89,12 @@ export function initDatabase() {
       farm_id INTEGER NOT NULL,
       breed_id INTEGER NOT NULL,
       quantity INTEGER NOT NULL,
+      remaining_quantity INTEGER NOT NULL DEFAULT 0,
       house_id INTEGER,
       arrival_date TEXT NOT NULL,
       laying_date TEXT,
+      actual_laying_date TEXT,
+      status TEXT NOT NULL DEFAULT '育雏期' CHECK (status IN ('育雏期', '育成期', '已开产', '已结束')),
       unit_price REAL,
       supplier TEXT,
       remark TEXT,
@@ -75,6 +102,17 @@ export function initDatabase() {
       FOREIGN KEY (farm_id) REFERENCES farms(id),
       FOREIGN KEY (breed_id) REFERENCES breeds(id),
       FOREIGN KEY (house_id) REFERENCES houses(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS batch_transitions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id INTEGER NOT NULL,
+      from_status TEXT,
+      to_status TEXT NOT NULL,
+      transition_date TEXT NOT NULL,
+      remark TEXT,
+      created_at TEXT DEFAULT (datetime('now', 'localtime')),
+      FOREIGN KEY (batch_id) REFERENCES restock_batches(id)
     );
 
     CREATE TABLE IF NOT EXISTS cull_records (
