@@ -5,21 +5,53 @@ export function getYearMonth(date: Date | string = new Date()): string {
   return `${y}-${m}`;
 }
 
+export function getMonthDateRange(yearMonth: string): {
+  start: string;
+  end: string;
+} {
+  const [y, m] = yearMonth.split("-").map(Number);
+  const year = y;
+  const month = m - 1;
+  const startDay = String(1).padStart(2, "0");
+  const start = `${year}-${String(month + 1).padStart(2, "0")}-${startDay}`;
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  const end = `${year}-${String(month + 1).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  return { start, end };
+}
+
+export function getNextMonthDay1(yearMonth: string): string {
+  const [y, m] = yearMonth.split("-").map(Number);
+  const year = y;
+  const month = m;
+  return `${year}-${String(month + 1).padStart(2, "0")}-01`;
+}
+
+export function formatDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export function addDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr);
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() + days);
+  return formatDate(date);
 }
 
 export function addMonths(dateStr: string, months: number): string {
-  const d = new Date(dateStr);
-  d.setMonth(d.getMonth() + months);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setMonth(date.getMonth() + months);
+  return formatDate(date);
 }
 
 export function diffDays(dateA: string, dateB: string): number {
-  const a = new Date(dateA).getTime();
-  const b = new Date(dateB).getTime();
+  const [ay, am, ad] = dateA.split("-").map(Number);
+  const [by, bm, bd] = dateB.split("-").map(Number);
+  const a = new Date(ay, am - 1, ad).getTime();
+  const b = new Date(by, bm - 1, bd).getTime();
   return Math.floor((a - b) / (1000 * 60 * 60 * 24));
 }
 

@@ -71,9 +71,23 @@ router.get("/laying", (req: Request, res: Response) => {
 });
 
 router.get("/supply-gap", (req: Request, res: Response) => {
-  const { county_id, threshold_ratio = 0.3, months = 6 } = req.query;
+  const {
+    county_id,
+    threshold_ratio = 0.3,
+    months = 6,
+    lookback_months = 6,
+  } = req.query;
   const mCount = Number(months) || 6;
+  const lookback = Math.max(3, Number(lookback_months) || 6);
   const list = getNextYearMonths(mCount);
+
+  const currentYM = getYearMonth();
+  const [cy, cm] = currentYM.split("-").map(Number);
+  const lookbackMonthsList: string[] = [];
+  for (let i = lookback; i >= 1; i--) {
+    const d = new Date(cy, cm - i, 1);
+    lookbackMonthsList.push(getYearMonth(d));
+  }
 
   const stockSql = `
     SELECT f.county_id, c.name AS county_name,
@@ -87,19 +101,43 @@ router.get("/supply-gap", (req: Request, res: Response) => {
   const stockParams = county_id ? [county_id] : [];
   const stocks = db.prepare(stockSql).all(...stockParams) as any[];
 
-  const cullSql = `
+  const cullMonthlySql = `
     SELECT f.county_id,
-      AVG(cr.quantity) AS avg_monthly_cull
+      strftime('%Y-%m', cr.cull_date) AS ym,
+      COALESCE(SUM(cr.quantity), 0) AS monthly_total
     FROM cull_records cr
     LEFT JOIN farms f ON cr.farm_id = f.id
     ${county_id ? "WHERE f.county_id = ?" : ""}
-    GROUP BY f.county_id
+    GROUP BY f.county_id, strftime('%Y-%m', cr.cull_date)
   `;
-  const cullParams = county_id ? [county_id] : [];
-  const cullAvg = db.prepare(cullSql).all(...cullParams) as any[];
+  const cullMonthlyParams = county_id ? [county_id] : [];
+  const cullMonthly = db
+    .prepare(cullMonthlySql)
+    .all(...cullMonthlyParams) as any[];
+
   const cullMap: Record<string, number> = {};
-  for (const c of cullAvg)
-    cullMap[String(c.county_id)] = c.avg_monthly_cull || 0;
+  const cullByCountyMonth: Record<string, Record<string, number>> = {};
+  for (const c of cullMonthly) {
+    const cid = String(c.county_id);
+    if (!cullByCountyMonth[cid]) cullByCountyMonth[cid] = {};
+    cullByCountyMonth[cid][c.ym] = c.monthly_total;
+  }
+  for (const s of stocks) {
+    const cid = String(s.county_id);
+    const monthlyTotals: number[] = [];
+    for (const lm of lookbackMonthsList) {
+      monthlyTotals.push(cullByCountyMonth[cid]?.[lm] || 0);
+    }
+    const nonZeroCount = monthlyTotals.filter((v) => v > 0).length;
+    const sum = monthlyTotals.reduce((a, b) => a + b, 0);
+    let avg: number;
+    if (nonZeroCount >= 2) {
+      avg = sum / lookback;
+    } else {
+      avg = Math.round(s.current_stock * 0.08);
+    }
+    cullMap[cid] = avg;
+  }
 
   let layingSql = `
     SELECT r.laying_date, r.quantity, f.county_id
@@ -155,6 +193,7 @@ router.get("/supply-gap", (req: Request, res: Response) => {
       county_name: s.county_name,
       current_stock: s.current_stock,
       avg_monthly_cull: Math.round(avgCull),
+      lookback_months: lookback,
       projection: countyMonths,
     });
   }

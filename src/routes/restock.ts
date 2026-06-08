@@ -100,13 +100,15 @@ router.post("/", (req: Request, res: Response) => {
     const ym = getYearMonth(arrival_date);
     const mb = db
       .prepare(
-        "SELECT id FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
+        "SELECT id, opening_quantity, restock_quantity, cull_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
       )
       .get(farm_id, breed_id, ym) as any;
     if (mb) {
+      const newRestock = mb.restock_quantity + quantity;
+      const newClosing = mb.opening_quantity + newRestock - mb.cull_quantity;
       db.prepare(
-        "UPDATE monthly_balance SET restock_quantity = restock_quantity + ? WHERE id = ?",
-      ).run(quantity, mb.id);
+        "UPDATE monthly_balance SET restock_quantity = ?, closing_quantity = ? WHERE id = ?",
+      ).run(newRestock, newClosing, mb.id);
     }
 
     return info.lastInsertRowid;
