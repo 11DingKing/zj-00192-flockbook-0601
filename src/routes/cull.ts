@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import { db } from "../db";
 import { success, fail, getYearMonth } from "../utils";
+import { updateMonthlyBalanceOnCull } from "../inventoryRollup";
 
 const router = Router();
 
@@ -106,21 +107,7 @@ router.post("/", (req: Request, res: Response) => {
       );
 
     const ym = getYearMonth(cull_date);
-    const mb = db
-      .prepare(
-        "SELECT id, opening_quantity, restock_quantity, cull_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
-      )
-      .get(farm_id, breed_id, ym) as any;
-    if (mb) {
-      const newCull = mb.cull_quantity + quantity;
-      const newClosing = Math.max(
-        0,
-        mb.opening_quantity + mb.restock_quantity - newCull,
-      );
-      db.prepare(
-        "UPDATE monthly_balance SET cull_quantity = ?, closing_quantity = ? WHERE id = ?",
-      ).run(newCull, newClosing, mb.id);
-    }
+    updateMonthlyBalanceOnCull(farm_id, breed_id, ym, quantity);
 
     return info.lastInsertRowid;
   });
@@ -166,21 +153,7 @@ router.delete("/:id", (req: Request, res: Response) => {
     }
 
     const ym = getYearMonth(cr.cull_date);
-    const mb = db
-      .prepare(
-        "SELECT id, opening_quantity, restock_quantity, cull_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
-      )
-      .get(cr.farm_id, cr.breed_id, ym) as any;
-    if (mb) {
-      const newCull = Math.max(0, mb.cull_quantity - cr.quantity);
-      const newClosing = Math.max(
-        0,
-        mb.opening_quantity + mb.restock_quantity - newCull,
-      );
-      db.prepare(
-        "UPDATE monthly_balance SET cull_quantity = ?, closing_quantity = ? WHERE id = ?",
-      ).run(newCull, newClosing, mb.id);
-    }
+    updateMonthlyBalanceOnCull(cr.farm_id, cr.breed_id, ym, -cr.quantity);
 
     db.prepare("DELETE FROM cull_records WHERE id = ?").run(req.params.id);
   });

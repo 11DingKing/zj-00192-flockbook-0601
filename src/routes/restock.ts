@@ -11,6 +11,7 @@ import {
   getProgressPct,
   getTodayStr,
 } from "../utils";
+import { updateMonthlyBalanceOnRestock } from "../inventoryRollup";
 
 const router = Router();
 
@@ -231,21 +232,7 @@ router.post("/", (req: Request, res: Response) => {
     }
 
     const ym = getYearMonth(arrival_date);
-    const mb = db
-      .prepare(
-        "SELECT id, opening_quantity, restock_quantity, cull_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
-      )
-      .get(farm_id, breed_id, ym) as any;
-    if (mb) {
-      const newRestock = mb.restock_quantity + quantity;
-      const newClosing = Math.max(
-        0,
-        mb.opening_quantity + newRestock - mb.cull_quantity,
-      );
-      db.prepare(
-        "UPDATE monthly_balance SET restock_quantity = ?, closing_quantity = ? WHERE id = ?",
-      ).run(newRestock, newClosing, mb.id);
-    }
+    updateMonthlyBalanceOnRestock(farm_id, breed_id, ym, quantity);
 
     return batchId;
   });
@@ -388,21 +375,12 @@ router.delete("/:id", (req: Request, res: Response) => {
     }
 
     const ym = getYearMonth(batch.arrival_date);
-    const mb = db
-      .prepare(
-        "SELECT id, opening_quantity, restock_quantity, cull_quantity FROM monthly_balance WHERE farm_id=? AND breed_id=? AND year_month=?",
-      )
-      .get(batch.farm_id, batch.breed_id, ym) as any;
-    if (mb) {
-      const newRestock = Math.max(0, mb.restock_quantity - batch.quantity);
-      const newClosing = Math.max(
-        0,
-        mb.opening_quantity + newRestock - mb.cull_quantity,
-      );
-      db.prepare(
-        "UPDATE monthly_balance SET restock_quantity = ?, closing_quantity = ? WHERE id = ?",
-      ).run(newRestock, newClosing, mb.id);
-    }
+    updateMonthlyBalanceOnRestock(
+      batch.farm_id,
+      batch.breed_id,
+      ym,
+      -batch.quantity,
+    );
 
     db.prepare("DELETE FROM batch_transitions WHERE batch_id = ?").run(
       req.params.id,
